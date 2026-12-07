@@ -34,6 +34,9 @@ class Vace22:
         self.etapes = etapes or 4
         tok = AutoTokenizer.from_pretrained(str(self.base_dir / "tokenizer"))
         self.vae = AutoencoderKLWan.from_pretrained(str(self.base_dir / "vae"), torch_dtype=torch.bfloat16).to("cuda")
+        # compilation de l'encodeur et du décodeur du VAE (fusion des petites opérations, cache disque)
+        self.vae.encoder = torch.compile(self.vae.encoder, dynamic=True)
+        self.vae.decoder = torch.compile(self.vae.decoder, dynamic=True)
         # le texte est toujours le même : son encodage est gardé en cache (évite de charger UMT5, 11 Go)
         import hashlib
         cle = hashlib.sha1((PROMPT + "|" + NEG).encode()).hexdigest()[:12]
