@@ -20,11 +20,15 @@ def _sage_sdpa():
     from sageattention import sageattn
     orig = torch.nn.functional.scaled_dot_product_attention
 
+    @torch.compiler.disable  # l'attention reste hors du graphe compilé (noyaux Triton de SageAttention)
+    def sage(query, key, value, is_causal):
+        return sageattn(query, key, value, tensor_layout="HND", is_causal=is_causal)
+
     def sdpa(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, enable_gqa=False, **kw):
         if (attn_mask is None and dropout_p == 0 and scale is None and not enable_gqa
                 and query.dtype in (torch.float16, torch.bfloat16) and query.shape[-1] in (64, 128)
                 and query.shape[-2] >= 1024 and key.shape[-2] == query.shape[-2]):
-            return sageattn(query, key, value, tensor_layout="HND", is_causal=is_causal)
+            return sage(query, key, value, is_causal)
         return orig(query, key, value, attn_mask=attn_mask, dropout_p=dropout_p, is_causal=is_causal,
                     scale=scale, enable_gqa=enable_gqa, **kw)
     return orig, sdpa
