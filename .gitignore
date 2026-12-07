@@ -1,0 +1,7 @@
+﻿.venv/
+weights/
+bench/sorties/
+bench/*.mp4
+*.npz
+*.pyc
+__pycache__/
