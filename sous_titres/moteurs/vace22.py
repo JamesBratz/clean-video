@@ -74,12 +74,18 @@ class Vace22:
         journal(f"  Wan 2.2 VACE Fun A14B prêt (GGUF {self.quant}, un expert à la fois, {self.etapes} étapes, CFG 1, "
                 f"attention {'SageAttention' if self._sdpa else 'PyTorch'})")
 
+    @staticmethod
+    def fichier_expert(poids, dossier):
+        """Fichier GGUF d'un expert (Q8_0 en priorité)."""
+        w = Path(poids) / "wan22-vace-fun" / dossier
+        return sorted(w.glob("*.gguf"), key=lambda f: ("Q8_0" not in f.name, f.name))[0]
+
     # --- chargement d'un expert seul, avec son LoRA de vitesse ---
     def _expert(self, dossier, motif_lora):
         from diffusers import GGUFQuantizationConfig, WanVACEPipeline, WanVACETransformer3DModel
-        fic = sorted((self.w / dossier).glob("*.gguf"), key=lambda f: ("Q8_0" not in f.name, f.name))[0]
+        fic = self.fichier_expert(self.poids, dossier)
         t0 = time.time()
-        from ..gguf_rapide import lecture_rapide
+        from ..gguf_rapide import lecture_rapide, precharger
         with lecture_rapide():  # lecture séquentielle d'un bloc, sans recopie (poids identiques)
             tr = WanVACETransformer3DModel.from_single_file(
                 str(fic), config=str(self.base_dir), subfolder="transformer",
@@ -90,6 +96,8 @@ class Vace22:
         t2 = time.time()
         tr.to("cuda")
         torch.cuda.synchronize()
+        if dossier == "HighNoise":  # l'expert texture se lit sur le disque pendant que l'expert structure calcule
+            precharger(self.fichier_expert(self.poids, "LowNoise"))
         # compilation des blocs répétés : fusionne la décompression GGUF et les petites opérations (cache disque)
         tr.compile_repeated_blocks(dynamic=True)
         del tmp

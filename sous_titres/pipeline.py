@@ -41,6 +41,13 @@ def executer(a, journal=print):
     entree = Path(a.entree)
     sortie = Path(a.sortie) if a.sortie else entree.with_name(entree.stem + ("_masque.mp4" if a.mask_only else "_sans-sous-titres.mp4"))
     rapport = {"entree": str(entree), "sortie": str(sortie), "moteur": "masque seul" if a.mask_only else f"Wan {a.modele} VACE"}
+    if not a.mask_only and a.modele == "2.2":  # lecture de l'expert structure en arrière-plan pendant les masques
+        from .gguf_rapide import precharger
+        from .moteurs.vace22 import Vace22
+        try:
+            precharger(Vace22.fichier_expert(POIDS, "HighNoise"))
+        except IndexError:
+            pass
 
     t = time.time()
     info = V.sonder(entree)
