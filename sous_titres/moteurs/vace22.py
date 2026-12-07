@@ -22,6 +22,7 @@ class Vace22:
     licence = "Wan 2.2 VACE Fun A14B : Apache-2.0"
     max_f = 81
     BOUNDARY = 0.875
+    DT = torch.float16  # calcul des experts en fp16 avec accumulation fp16 (2x plus rapide sur GeForce)
 
     def __init__(self, poids, etapes=None, sage=True, journal=print):
         from diffusers import AutoencoderKLWan, FlowMatchEulerDiscreteScheduler, UniPCMultistepScheduler, WanVACEPipeline
@@ -82,7 +83,7 @@ class Vace22:
         with lecture_rapide():  # lecture séquentielle d'un bloc, sans recopie (poids identiques)
             tr = WanVACETransformer3DModel.from_single_file(
                 str(fic), config=str(self.base_dir), subfolder="transformer",
-                quantization_config=GGUFQuantizationConfig(compute_dtype=torch.bfloat16), torch_dtype=torch.bfloat16)
+                quantization_config=GGUFQuantizationConfig(compute_dtype=self.DT), torch_dtype=self.DT)
         t1 = time.time()
         tmp = WanVACEPipeline(tokenizer=self.tok, text_encoder=None, transformer=tr, vae=self.vae, scheduler=self.sch)
         tmp.load_lora_weights(str(next(self.w.glob(motif_lora))), adapter_name="rapide")
@@ -120,30 +121,34 @@ class Vace22:
                 masque.append(Image.fromarray((m * 255).astype(np.uint8)))
             v, mk, refs = self.outils.preprocess_conditions(video, masque, None, 1, H, W, nf, torch.float32, dev)
             cond = self.outils.prepare_video_latents(v, mk, refs, gen, dev)
-            cond = torch.cat([cond, self.outils.prepare_masks(mk, refs, gen)], dim=1).to(torch.bfloat16)
+            cond = torch.cat([cond, self.outils.prepare_masks(mk, refs, gen)], dim=1).to(self.DT)
             lat = self.outils.prepare_latents(1, 16, H, W, nf, torch.float32, dev, gen, None)
             etats.append({"L": L, "cond": cond.cpu(), "lat": lat.cpu(), "HW": (H, W)})
         torch.cuda.empty_cache()
         self.journal(f"    préparation de {len(lots)} morceaux : {time.time() - t0:.0f} s")
 
         def passe(tr, nom, garder):
-            echelle = torch.ones(len(tr.config.vace_layers), device=dev, dtype=torch.bfloat16)
+            echelle = torch.ones(len(tr.config.vace_layers), device=dev, dtype=self.DT)
+            pe = self.pe.to(self.DT)
             t1 = time.time()
             if self._sdpa:
                 torch.nn.functional.scaled_dot_product_attention = self._sdpa[1]
+            acc16 = torch.backends.cuda.matmul.allow_fp16_accumulation
+            torch.backends.cuda.matmul.allow_fp16_accumulation = self.DT == torch.float16
             try:
                 for k, e in enumerate(etats):
                     lat, cond = e["lat"].to(dev), e["cond"].to(dev)
                     for i, t in enumerate(ts):
                         if not garder(t):
                             continue
-                        v = tr(hidden_states=lat.to(torch.bfloat16), timestep=t.expand(1), encoder_hidden_states=self.pe,
+                        v = tr(hidden_states=lat.to(self.DT), timestep=t.expand(1), encoder_hidden_states=pe,
                                control_hidden_states=cond, control_hidden_states_scale=echelle, return_dict=False)[0]
                         lat = lat + (sig[i + 1] - sig[i]) * v.float()  # pas d'Euler (flow matching)
                     e["lat"] = lat.cpu()
                     del lat, cond
                     torch.cuda.empty_cache()
             finally:
+                torch.backends.cuda.matmul.allow_fp16_accumulation = acc16
                 if self._sdpa:
                     torch.nn.functional.scaled_dot_product_attention = self._sdpa[0]
             self.journal(f"    expert {nom} : {len(etats)} morceaux en {time.time() - t1:.0f} s")

@@ -1,3 +1,5 @@
 essai	total_s	effacement_s	qualite	psnr_masque	texture	scint_p50	scint_p90	mots	detail
 e00_reference	259.0	233.4	REFERENCE		1.194	1.099	2.049	0	{"lecture": 0.6, "plans": 0.6, "masques": 9.8, "chargement": 10.4, "effacement": 233.4, "recollage": 2.9, "encodage": 1.0}
 e01_vae_bf16	247.5	222.0	PASS	33.05	1.194	1.1	2.074	0	{"lecture": 0.7, "plans": 0.6, "masques": 10.7, "chargement": 9.3, "effacement": 222.0, "recollage": 2.9, "encodage": 1.0}
+e02_gguf_rapide	381.3	357.6	PASS	33.05	1.194	1.1	2.074	0	{"lecture": 0.7, "plans": 0.6, "masques": 10.6, "chargement": 8.4, "effacement": 357.6, "recollage": 1.8, "encodage": 1.2}
+e02b_gguf_rapide_bis	215.3	189.4	PASS	33.05	1.194	1.1	2.074	0	{"lecture": 1.4, "plans": 0.5, "masques": 11.4, "chargement": 9.2, "effacement": 189.4, "recollage": 1.8, "encodage": 1.2}
