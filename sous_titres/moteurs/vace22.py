@@ -32,7 +32,7 @@ class Vace22:
         self.w = self.poids / "wan22-vace-fun"
         self.etapes = etapes or 4
         tok = AutoTokenizer.from_pretrained(str(self.base_dir / "tokenizer"))
-        self.vae = AutoencoderKLWan.from_pretrained(str(self.base_dir / "vae"), torch_dtype=torch.float32).to("cuda")
+        self.vae = AutoencoderKLWan.from_pretrained(str(self.base_dir / "vae"), torch_dtype=torch.bfloat16).to("cuda")
         # le texte est toujours le même : son encodage est gardé en cache (évite de charger UMT5, 11 Go)
         import hashlib
         cle = hashlib.sha1((PROMPT + "|" + NEG).encode()).hexdigest()[:12]
@@ -78,9 +78,11 @@ class Vace22:
         from diffusers import GGUFQuantizationConfig, WanVACEPipeline, WanVACETransformer3DModel
         fic = sorted((self.w / dossier).glob("*.gguf"), key=lambda f: ("Q8_0" not in f.name, f.name))[0]
         t0 = time.time()
-        tr = WanVACETransformer3DModel.from_single_file(
-            str(fic), config=str(self.base_dir), subfolder="transformer",
-            quantization_config=GGUFQuantizationConfig(compute_dtype=torch.bfloat16), torch_dtype=torch.bfloat16)
+        from ..gguf_rapide import lecture_rapide
+        with lecture_rapide():  # lecture séquentielle d'un bloc, sans recopie (poids identiques)
+            tr = WanVACETransformer3DModel.from_single_file(
+                str(fic), config=str(self.base_dir), subfolder="transformer",
+                quantization_config=GGUFQuantizationConfig(compute_dtype=torch.bfloat16), torch_dtype=torch.bfloat16)
         t1 = time.time()
         tmp = WanVACEPipeline(tokenizer=self.tok, text_encoder=None, transformer=tr, vae=self.vae, scheduler=self.sch)
         tmp.load_lora_weights(str(next(self.w.glob(motif_lora))), adapter_name="rapide")
@@ -169,7 +171,7 @@ class Vace22:
         sorties = []
         for e in etats:
             self._tuiles(*e["HW"])
-            lat = e["lat"].to(dev, torch.float32) / inv_std + moy
+            lat = (e["lat"].to(dev, torch.float32) / inv_std + moy).to(self.vae.dtype)
             vid = self.vae.decode(lat, return_dict=False)[0]
             img = self.outils.video_processor.postprocess_video(vid, output_type="np")[0]
             img = (np.clip(img[:e["L"]], 0, 1) * 255).round().astype(np.uint8)
