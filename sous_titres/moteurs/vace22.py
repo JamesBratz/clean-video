@@ -130,7 +130,7 @@ class Vace22:
                 video.append(Image.fromarray(im))
                 masque.append(Image.fromarray((m * 255).astype(np.uint8)))
             v, mk, refs = self.outils.preprocess_conditions(video, masque, None, 1, H, W, nf, torch.float32, dev)
-            cond = self.outils.prepare_video_latents(v, mk, refs, gen, dev)
+            cond = self._latents_video(v, mk, dev)
             cond = torch.cat([cond, self.outils.prepare_masks(mk, refs, gen)], dim=1).to(self.DT)
             lat = self.outils.prepare_latents(1, 16, H, W, nf, torch.float32, dev, gen, None)
             etats.append({"L": L, "cond": cond.cpu(), "lat": lat.cpu(), "HW": (H, W)})
@@ -195,6 +195,19 @@ class Vace22:
         torch.cuda.empty_cache()
         self.journal(f"    décodage : {time.time() - t1:.0f} s")
         return sorties
+
+    def _latents_video(self, video, mask, dev):
+        """Comme WanVACEPipeline.prepare_video_latents (sans image de référence), mais les parties « gardée » et
+        « à refaire » passent dans le VAE en un seul lot de 2 au lieu de deux appels."""
+        vdt = self.vae.dtype
+        z = self.vae.config.z_dim
+        moy = torch.tensor(self.vae.config.latents_mean, device=dev, dtype=torch.float32).view(1, z, 1, 1, 1)
+        inv = 1.0 / torch.tensor(self.vae.config.latents_std, device=dev, dtype=torch.float32).view(1, z, 1, 1, 1)
+        video = video.to(dtype=vdt)
+        m = torch.where(mask > 0.5, 1.0, 0.0).to(dtype=vdt)
+        lat = self.vae.encode(torch.cat([video * (1 - m), video * m], dim=0)).latent_dist.mode()
+        lat = ((lat.float() - moy) * inv).to(vdt)
+        return torch.cat([lat[0:1], lat[1:2]], dim=1)
 
     def _tuiles(self, H, W):
         """Découpage en tuiles du VAE seulement pour les grandes zones (inutile et lent sur les petites)."""

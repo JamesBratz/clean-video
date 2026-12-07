@@ -8,3 +8,4 @@ e04b_compile_froid	177.5	153.0	PASS	32.76	1.191	1.104	2.107	0	{"lecture": 1.0, "
 e04b_compile_chaud	159.5	135.0	PASS	33.21	1.2	1.112	2.059	0	{"lecture": 0.7, "plans": 0.6, "masques": 10.8, "chargement": 9.1, "effacement": 135.0, "recollage": 1.8, "encodage": 1.2}
 e05_prechargement	176.6	150.1	PASS	32.76	1.191	1.104	2.107	0	{"lecture": 0.7, "plans": 0.5, "masques": 10.4, "chargement": 9.4, "effacement": 150.1, "recollage": 1.8, "encodage": 1.2}
 e05b_prechargement_bis	153.9	126.6	PASS	32.76	1.191	1.104	2.107	0	{"lecture": 0.7, "plans": 0.5, "masques": 11.1, "chargement": 9.6, "effacement": 126.6, "recollage": 1.8, "encodage": 1.2}
+e06_pinned	144.8	118.4	PASS	32.61	1.198	1.101	2.084	0	{"lecture": 0.7, "plans": 0.6, "masques": 10.5, "chargement": 9.5, "effacement": 118.4, "recollage": 1.7, "encodage": 1.0}
