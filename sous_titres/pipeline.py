@@ -48,6 +48,13 @@ def executer(a, journal=print):
             precharger(Vace22.fichier_expert(POIDS, "HighNoise"))
         except IndexError:
             pass
+        import threading  # import de diffusers (~7 s) en arrière-plan pendant la lecture et les masques
+
+        def _importer():
+            import diffusers  # noqa: F401
+            from diffusers import (AutoencoderKLWan, FlowMatchEulerDiscreteScheduler,  # noqa: F401
+                                   GGUFQuantizationConfig, WanVACEPipeline, WanVACETransformer3DModel)
+        threading.Thread(target=_importer, daemon=True).start()
 
     t = time.time()
     info = V.sonder(entree)

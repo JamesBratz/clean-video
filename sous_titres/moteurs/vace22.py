@@ -32,7 +32,7 @@ class Vace22:
         self.base_dir = self.poids / "wan-vace-14b"
         self.w = self.poids / "wan22-vace-fun"
         self.etapes = etapes or 4
-        tok = AutoTokenizer.from_pretrained(str(self.base_dir / "tokenizer"))
+        tok = None  # le tokenizer n'est chargé que si le texte doit être (ré)encodé
         self.vae = AutoencoderKLWan.from_pretrained(str(self.base_dir / "vae"), torch_dtype=torch.bfloat16).to("cuda")
         # le texte est toujours le même : son encodage est gardé en cache (évite de charger UMT5, 11 Go)
         import hashlib
@@ -41,6 +41,7 @@ class Vace22:
         if cache.exists():
             self.pe = torch.load(cache).to("cuda")
         else:
+            tok = AutoTokenizer.from_pretrained(str(self.base_dir / "tokenizer"))
             te = UMT5EncoderModel.from_pretrained(str(self.base_dir / "text_encoder"), torch_dtype=torch.bfloat16).to("cuda")
             p = WanVACEPipeline(tokenizer=tok, text_encoder=te, transformer=None, vae=self.vae,
                                 scheduler=UniPCMultistepScheduler.from_pretrained(str(self.base_dir / "scheduler")))
