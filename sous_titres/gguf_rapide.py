@@ -19,7 +19,10 @@ _PRECHARGES = {}
 
 def _lire_fichier(chemin, bloc=256 << 20):
     taille = os.path.getsize(chemin)
-    tampon = np.empty(taille, np.uint8)
+    try:  # mémoire verrouillée : transfert vers la carte ~4x plus rapide (DMA)
+        tampon = torch.empty(taille, dtype=torch.uint8, pin_memory=True).numpy()
+    except Exception:
+        tampon = np.empty(taille, np.uint8)
     vue = memoryview(tampon)
     with open(chemin, "rb", buffering=0) as f:
         pos = 0
