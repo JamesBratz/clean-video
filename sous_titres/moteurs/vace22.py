@@ -90,6 +90,8 @@ class Vace22:
         t2 = time.time()
         tr.to("cuda")
         torch.cuda.synchronize()
+        # compilation des blocs répétés : fusionne la décompression GGUF et les petites opérations (cache disque)
+        tr.compile_repeated_blocks(dynamic=True)
         del tmp
         self.journal(f"      ({dossier} : lecture GGUF {t1 - t0:.1f} s, LoRA {t2 - t1:.1f} s, vers la carte {time.time() - t2:.1f} s)")
         return tr
