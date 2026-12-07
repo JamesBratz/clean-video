@@ -77,13 +77,18 @@ class Vace22:
     def _expert(self, dossier, motif_lora):
         from diffusers import GGUFQuantizationConfig, WanVACEPipeline, WanVACETransformer3DModel
         fic = sorted((self.w / dossier).glob("*.gguf"), key=lambda f: ("Q8_0" not in f.name, f.name))[0]
+        t0 = time.time()
         tr = WanVACETransformer3DModel.from_single_file(
             str(fic), config=str(self.base_dir), subfolder="transformer",
             quantization_config=GGUFQuantizationConfig(compute_dtype=torch.bfloat16), torch_dtype=torch.bfloat16)
+        t1 = time.time()
         tmp = WanVACEPipeline(tokenizer=self.tok, text_encoder=None, transformer=tr, vae=self.vae, scheduler=self.sch)
         tmp.load_lora_weights(str(next(self.w.glob(motif_lora))), adapter_name="rapide")
+        t2 = time.time()
         tr.to("cuda")
+        torch.cuda.synchronize()
         del tmp
+        self.journal(f"      ({dossier} : lecture GGUF {t1 - t0:.1f} s, LoRA {t2 - t1:.1f} s, vers la carte {time.time() - t2:.1f} s)")
         return tr
 
     @torch.inference_mode()

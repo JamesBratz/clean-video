@@ -1,0 +1,2 @@
+essai	total_s	effacement_s	qualite	psnr_masque	texture	scint_p50	scint_p90	mots	detail
+e00_reference	259.0	233.4	REFERENCE		1.194	1.099	2.049	0	{"lecture": 0.6, "plans": 0.6, "masques": 9.8, "chargement": 10.4, "effacement": 233.4, "recollage": 2.9, "encodage": 1.0}
