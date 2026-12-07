@@ -95,7 +95,7 @@ def calculer(images, style="auto", dilatation=4, zone=None, pas=None, journal=pr
     t0 = time.time()
     n, h, w = images.shape[:3]
     ocr, dev = _moteur_ocr()
-    pas = pas or 2  # une image sur deux ; l'union temporelle couvre l'image sautée
+    pas = pas or 3  # une image sur trois ; l'union temporelle (±3) couvre les images sautées
     rects = [[] for _ in range(n)]
     types = {"bulle": 0, "contour": 0}
     y_min, y_max = (0, h) if not zone else (int(zone[0] / 100 * h), int(zone[1] / 100 * h))
