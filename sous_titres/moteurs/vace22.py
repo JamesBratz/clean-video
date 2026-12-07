@@ -1,11 +1,11 @@
-﻿"""Wan 2.2 VACE Fun A14B, deux experts GGUF Q8_0, UN EXPERT Ã€ LA FOIS (licence Apache-2.0).
+"""Wan 2.2 VACE Fun A14B, deux experts GGUF Q8_0, UN EXPERT À LA FOIS (licence Apache-2.0).
 
 Au lieu d'alterner les deux experts (18,7 Go chacun) sur chaque morceau, on travaille en passes :
-  0) prÃ©paration de tous les morceaux (encodage VAE de la vidÃ©o et des masques), aucun expert chargÃ© ;
-  1) expert Â« bruit fort Â» (structure) seul sur la carte -> ses Ã©tapes sur TOUS les morceaux, puis dÃ©chargÃ© ;
-  2) expert Â« bruit faible Â» (texture) seul sur la carte -> ses Ã©tapes sur tous les morceaux, puis dÃ©codage.
-Chaque expert tient entiÃ¨rement en VRAM (24 Go) : pas d'aller-retour RAM <-> carte, pic de RAM ~19 Go.
-LoRA lightx2v 4 Ã©tapes (2 + 2), CFG 1, Euler (flow matching) shift 5, frontiÃ¨re 0,875.
+  0) préparation de tous les morceaux (encodage VAE de la vidéo et des masques), aucun expert chargé ;
+  1) expert « bruit fort » (structure) seul sur la carte -> ses étapes sur TOUS les morceaux, puis déchargé ;
+  2) expert « bruit faible » (texture) seul sur la carte -> ses étapes sur tous les morceaux, puis décodage.
+Chaque expert tient entièrement en VRAM (24 Go) : pas d'aller-retour RAM <-> carte, pic de RAM ~19 Go.
+LoRA lightx2v 4 étapes (2 + 2), CFG 1, Euler (flow matching) shift 5, frontière 0,875.
 """
 import gc
 import time
@@ -32,8 +32,8 @@ class Vace22:
         self.w = self.poids / "wan22-vace-fun"
         self.etapes = etapes or 4
         tok = AutoTokenizer.from_pretrained(str(self.base_dir / "tokenizer"))
-        self.vae = AutoencoderKLWan.from_pretrained(str(self.base_dir / "vae"), torch_dtype=torch.bfloat16).to("cuda")
-        # le texte est toujours le mÃªme : son encodage est gardÃ© en cache (Ã©vite de charger UMT5, 11 Go)
+        self.vae = AutoencoderKLWan.from_pretrained(str(self.base_dir / "vae"), torch_dtype=torch.float32).to("cuda")
+        # le texte est toujours le même : son encodage est gardé en cache (évite de charger UMT5, 11 Go)
         import hashlib
         cle = hashlib.sha1((PROMPT + "|" + NEG).encode()).hexdigest()[:12]
         cache = self.poids / f"cache_prompt_{cle}.pt"
@@ -52,10 +52,10 @@ class Vace22:
         torch.cuda.empty_cache()
         self.tok = tok
         self.sch = FlowMatchEulerDiscreteScheduler(num_train_timesteps=1000, shift=5.0)
-        # pipeline Â« outils Â» (sans transformeur) pour rÃ©utiliser la prÃ©paration et le dÃ©codage de diffusers
+        # pipeline « outils » (sans transformeur) pour réutiliser la préparation et le décodage de diffusers
         self.outils = WanVACEPipeline(tokenizer=tok, text_encoder=None, transformer=None, vae=self.vae, scheduler=self.sch)
-        # la prÃ©paration de diffusers ne lit que la config du transformeur (patch_size...) : on lui donne une config
-        # lÃ©gÃ¨re au lieu de charger un expert
+        # la préparation de diffusers ne lit que la config du transformeur (patch_size...) : on lui donne une config
+        # légère au lieu de charger un expert
         import json
         from types import SimpleNamespace
         cfg = json.load(open(self.base_dir / "transformer" / "config.json"))
@@ -70,7 +70,7 @@ class Vace22:
                 pass
         q = sorted((self.w / "HighNoise").glob("*.gguf"), key=lambda f: ("Q8_0" not in f.name, f.name))[0]
         self.quant = q.stem.split("-")[-1]
-        journal(f"  Wan 2.2 VACE Fun A14B prÃªt (GGUF {self.quant}, un expert Ã  la fois, {self.etapes} Ã©tapes, CFG 1, "
+        journal(f"  Wan 2.2 VACE Fun A14B prêt (GGUF {self.quant}, un expert à la fois, {self.etapes} étapes, CFG 1, "
                 f"attention {'SageAttention' if self._sdpa else 'PyTorch'})")
 
     # --- chargement d'un expert seul, avec son LoRA de vitesse ---
@@ -101,7 +101,7 @@ class Vace22:
         ts, sig = self.sch.timesteps, self.sch.sigmas.to(dev)
         frontiere = self.BOUNDARY * 1000
         t0 = time.time()
-        # 0) prÃ©paration de tous les morceaux
+        # 0) préparation de tous les morceaux
         etats = []
         for images, masques in lots:
             L = len(images)
@@ -122,7 +122,7 @@ class Vace22:
             lat = self.outils.prepare_latents(1, 16, H, W, nf, torch.float32, dev, gen, None)
             etats.append({"L": L, "cond": cond.cpu(), "lat": lat.cpu(), "HW": (H, W)})
         torch.cuda.empty_cache()
-        self.journal(f"    prÃ©paration de {len(lots)} morceaux : {time.time() - t0:.0f} s")
+        self.journal(f"    préparation de {len(lots)} morceaux : {time.time() - t0:.0f} s")
 
         def passe(tr, nom, garder):
             echelle = torch.ones(len(tr.config.vace_layers), device=dev, dtype=torch.bfloat16)
@@ -162,25 +162,25 @@ class Vace22:
         del lo
         gc.collect()
         torch.cuda.empty_cache()
-        # 3) dÃ©codage
+        # 3) décodage
         t1 = time.time()
         moy = torch.tensor(self.vae.config.latents_mean).view(1, self.vae.config.z_dim, 1, 1, 1).to(dev)
         inv_std = 1.0 / torch.tensor(self.vae.config.latents_std).view(1, self.vae.config.z_dim, 1, 1, 1).to(dev)
         sorties = []
         for e in etats:
             self._tuiles(*e["HW"])
-            lat = (e["lat"].to(dev, torch.float32) / inv_std + moy).to(self.vae.dtype)
+            lat = e["lat"].to(dev, torch.float32) / inv_std + moy
             vid = self.vae.decode(lat, return_dict=False)[0]
             img = self.outils.video_processor.postprocess_video(vid, output_type="np")[0]
             img = (np.clip(img[:e["L"]], 0, 1) * 255).round().astype(np.uint8)
             sorties.append(np.ascontiguousarray(img[..., ::-1]))
             del lat, vid
         torch.cuda.empty_cache()
-        self.journal(f"    dÃ©codage : {time.time() - t1:.0f} s")
+        self.journal(f"    décodage : {time.time() - t1:.0f} s")
         return sorties
 
     def _tuiles(self, H, W):
-        """DÃ©coupage en tuiles du VAE seulement pour les grandes zones (inutile et lent sur les petites)."""
+        """Découpage en tuiles du VAE seulement pour les grandes zones (inutile et lent sur les petites)."""
         if H * W > 512 * 512:
             self.vae.enable_tiling()
         else:
