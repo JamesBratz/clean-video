@@ -5,3 +5,4 @@ bench/*.mp4
 *.npz
 *.pyc
 __pycache__/
+bench/resultats.tsv
