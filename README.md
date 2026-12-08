@@ -213,12 +213,11 @@ RX 6900 XT (gfx1030) y figure comme « compilée, testée, prête » dans
 
 1. Windows 11 : pilote AMD Adrenalin à jour ; fichier d'échange géré par Windows (au moins 32 Go libres sur le
    disque) ; environ 40 Go d'espace pour l'outil.
-2. Outils, chacun dans PowerShell : `winget install Git.Git`, `winget install GitHub.cli`,
-   `winget install Python.Python.3.12`, `winget install astral-sh.uv`, `winget install Gyan.FFmpeg`. Claude Code :
+2. Outils, chacun dans PowerShell : `winget install Git.Git`, `winget install Python.Python.3.12`,
+   `winget install astral-sh.uv`, `winget install Gyan.FFmpeg`. Claude Code :
    `irm https://claude.ai/install.ps1 | iex` (ou l'application Claude), puis connexion au compte.
-3. Télécharger l'outil (dépôt GitHub privé https://github.com/JamesBratz/clean-video) : `gh auth login` (répondre
-   oui à « Authenticate Git with your GitHub credentials »), puis
-   `gh repo clone JamesBratz/clean-video D:\AI-models\clean-video`.
+3. Télécharger l'outil (dépôt public https://github.com/JamesBratz/clean-video, sans compte GitHub) :
+   `git clone https://github.com/JamesBratz/clean-video D:\AI-models\clean-video`.
 4. Installer : `powershell -ExecutionPolicy Bypass -File D:\AI-models\clean-video\install.ps1 -Amd -Skill`. PyTorch
    ROCm pour la carte (`-Gfx gfx1030` par défaut ; gfx1100 pour une RX 7900, gfx1201 pour une RX 9070), les
    bibliothèques, environ 24 Go de modèles (Wan 2.1 VACE Q4_K_M, encodeur de texte, VAE, LoRA CausVid), et le
