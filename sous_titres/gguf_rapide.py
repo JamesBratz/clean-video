@@ -6,23 +6,48 @@ tampon (vitesse du NVMe), et les tenseurs sont des vues de ce tampon (pas de cop
 Les poids obtenus sont identiques octet pour octet.
 
 Préchargement : la lecture disque peut tourner en arrière-plan (fil séparé) pendant que la carte calcule.
+
+Mémoire verrouillée (transfert DMA vers la carte, ~2x plus rapide) : le tampon est verrouillé à sa taille exacte
+par cudaHostRegister. torch.empty(pin_memory=True) arrondit à la puissance de 2 supérieure : un expert de 18,7 Go
+verrouillait 32 Gio sur 47,5 Go de RAM, et deux tampons à la fois saturaient la machine.
 """
 import contextlib
+import gc
 import os
 import threading
+import weakref
 
 import numpy as np
 import torch
 
 _PRECHARGES = {}
+_DERNIER = None  # dernier tampon remis à diffusers : sert à vérifier qu'il a bien été rendu
+
+
+def _verrouiller(tampon):
+    """Verrouille un tampon numpy en mémoire, à sa taille exacte ; déverrouillé automatiquement à sa libération.
+    Fait dans un fil à part : un échec ne laisse pas d'erreur CUDA en attente dans le fil appelant."""
+    res = {}
+
+    def _faire():
+        try:
+            cudart = torch.cuda.cudart()
+            ptr = tampon.ctypes.data
+            res["ok"] = int(cudart.cudaHostRegister(ptr, tampon.nbytes, 0)) == 0
+            if res["ok"]:
+                weakref.finalize(tampon, cudart.cudaHostUnregister, ptr)
+        except Exception:
+            res["ok"] = False
+
+    fil = threading.Thread(target=_faire)
+    fil.start()
+    fil.join()
+    return res.get("ok", False)
 
 
 def _lire_fichier(chemin, bloc=256 << 20):
     taille = os.path.getsize(chemin)
-    try:  # mémoire verrouillée : transfert vers la carte ~4x plus rapide (DMA)
-        tampon = torch.empty(taille, dtype=torch.uint8, pin_memory=True).numpy()
-    except Exception:
-        tampon = np.empty(taille, np.uint8)
+    tampon = np.empty(taille, np.uint8)
     vue = memoryview(tampon)
     with open(chemin, "rb", buffering=0) as f:
         pos = 0
@@ -31,7 +56,14 @@ def _lire_fichier(chemin, bloc=256 << 20):
             if not n:
                 break
             pos += n
+    _verrouiller(tampon)  # après la lecture : les pages sont déjà en mémoire, le verrouillage est rapide
     return tampon
+
+
+def tampon_libere():
+    """Vrai si le dernier tampon d'expert a été rendu (plus aucune vue dessus)."""
+    gc.collect()
+    return _DERNIER is None or _DERNIER() is None
 
 
 class _Prechargement:
@@ -57,8 +89,11 @@ def precharger(chemin):
 
 
 def _tampon(chemin):
+    global _DERNIER
     p = _PRECHARGES.pop(os.path.abspath(str(chemin)), None)
-    return p.obtenir() if p else _lire_fichier(chemin)
+    t = p.obtenir() if p else _lire_fichier(chemin)
+    _DERNIER = weakref.ref(t)
+    return t
 
 
 def _charger_gguf(chemin, return_tensors=False):

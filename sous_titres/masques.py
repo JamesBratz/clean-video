@@ -3,6 +3,9 @@
 Détection de texte RapidOCR (PP-OCR, détection seule ; GPU via PyTorch si possible), puis tri :
   - bulle  : texte sur fond blanc (sous-titres TikTok/Reels) -> on masque toute la bulle blanche
   - contour: gros texte clair à contour/ombre sombre (sous-titres classiques) -> boîte du texte élargie
+  - clair  : texte blanc fin sans bulle ni contour net (accroches, légendes en police fine) -> boîte élargie
+  Sans bulle, la boîte est élargie d'une hauteur de ligne sur les côtés (emoji de fin de ligne) et n'est gardée
+  que si elle reste immobile sur plusieurs images analysées (un texte incrusté ne bouge pas, une main si).
   - le reste (texte de la scène : étiquettes, collier, écran...) est ignoré
 Puis union temporelle (apparitions/disparitions, ratés ponctuels) et dilatation.
 """
@@ -12,9 +15,24 @@ import cv2
 import numpy as np
 
 SEUIL_BLANC = 222
+HAUTEUR_LIGNE_MAX = 0.15  # hauteur maximale d'une ligne de texte détectée, en fraction de la hauteur de l'image
+_OCR = None  # moteur de détection gardé d'une vidéo à l'autre (mode lot)
 
 
 def _moteur_ocr(gpu=True):
+    global _OCR
+    if _OCR is None:
+        _OCR = _creer_ocr(gpu)
+    return _OCR
+
+
+def liberer_ocr():
+    """Rend la place sur la carte avant les experts (le moteur est recréé à la vidéo suivante si besoin)."""
+    global _OCR
+    _OCR = None
+
+
+def _creer_ocr(gpu=True):
     from rapidocr import RapidOCR
     base = {"Global.use_cls": False, "Global.use_rec": False, "Global.log_level": "error"}
     if gpu:
@@ -39,6 +57,8 @@ def _classer(img, poly, style):
     r = (max(0, int(p[:, 0].min())), max(0, int(p[:, 1].min())), min(w, int(p[:, 0].max())), min(h, int(p[:, 1].max())))
     if r[2] - r[0] < 6 or r[3] - r[1] < 5:
         return None
+    if r[3] - r[1] > HAUTEUR_LIGNE_MAX * h:
+        return None  # une ligne de texte n'est jamais si haute : fausse détection (zone texturée, transition)
     zone = img[r[1]:r[3], r[0]:r[2]]
     mn, mx = zone.min(axis=2), zone.max(axis=2)
     fw, fd = (mn > SEUIL_BLANC).mean(), (mx < 70).mean()
@@ -57,9 +77,38 @@ def _classer(img, poly, style):
         hsv = cv2.cvtColor(zone, cv2.COLOR_BGR2HSV)
         clair = (mn > 190) | ((hsv[..., 2] > 200) & (hsv[..., 1] > 90))  # blanc ou jaune vif
         sombre = mx < 60
+        # sans bulle, la boîte est élargie d'une hauteur de ligne de chaque côté : l'OCR laisse souvent dehors
+        # l'emoji de fin de ligne (💛...), qui resterait seul à l'écran
         if haut >= 0.018 * h and 0.10 <= clair.mean() <= 0.65 and sombre.mean() >= 0.05:
-            return "contour", _elargir(r, 6, 5, w, h)
+            return "contour", _elargir(r, max(6, haut), 5, w, h)
+        # texte blanc sans bulle ni contour net (accroches en police fine, ombre légère) : traits blanc pur sur un
+        # fond qui ne l'est pas, ligne large
+        gris = cv2.cvtColor(zone, cv2.COLOR_BGR2GRAY)
+        if (haut >= 0.018 * h and r[2] - r[0] >= 3 * haut and 0.05 <= fw <= 0.35 and f_anneau < 0.3
+                and np.percentile(gris, 95) >= 245 and np.median(gris) <= 215):
+            return "clair", _elargir(r, max(8, haut), 6, w, h)
     return None
+
+
+def _iou(a, b):
+    ix = max(0, min(a[2], b[2]) - max(a[0], b[0]))
+    iy = max(0, min(a[3], b[3]) - max(a[1], b[1]))
+    inter = ix * iy
+    return inter / max(1, (a[2] - a[0]) * (a[3] - a[1]) + (b[2] - b[0]) * (b[3] - b[1]) - inter)
+
+
+def _immobiles(libres, pas, voisins=6, mini=3):
+    """Textes sans bulle : une boîte n'est gardée que si une boîte au même endroit (IoU >= 0,5, quelle que soit sa
+    catégorie) existe sur au moins `mini` des images analysées voisines. Un texte incrusté est immobile ; une
+    fausse détection dans la scène (main, bras, tissu, reflet) bouge ou ne dure pas."""
+    gardes = {}
+    for i, trs in libres.items():
+        for t, r in trs:
+            n = sum(any(_iou(r, q) >= 0.5 for _, q in libres.get(i + d * pas, ()))
+                    for d in range(-voisins, voisins + 1) if d)
+            if n >= mini:
+                gardes.setdefault(i, []).append((t, r))
+    return gardes
 
 
 def _bulle(img, r):
@@ -97,7 +146,8 @@ def calculer(images, style="auto", dilatation=4, zone=None, pas=None, journal=pr
     ocr, dev = _moteur_ocr()
     pas = pas or 2  # une image sur deux ; l'union temporelle couvre l'image sautée
     rects = [[] for _ in range(n)]
-    types = {"bulle": 0, "contour": 0}
+    types = {"bulle": 0, "contour": 0, "clair": 0}
+    libres = {}  # textes sans bulle, gardés seulement s'ils restent immobiles
     y_min, y_max = (0, h) if not zone else (int(zone[0] / 100 * h), int(zone[1] / 100 * h))
     for i in range(0, n, pas):
         img = images[i]
@@ -110,6 +160,13 @@ def calculer(images, style="auto", dilatation=4, zone=None, pas=None, journal=pr
             cy = (r[1] + r[3]) / 2
             if not (y_min <= cy <= y_max):
                 continue
+            if t != "bulle":
+                libres.setdefault(i, []).append((t, r))
+                continue
+            types[t] += 1
+            rects[i].append(r)
+    for i, trs in _immobiles(libres, pas).items():
+        for t, r in trs:
             types[t] += 1
             rects[i].append(r)
     masques = np.zeros((n, h, w), np.uint8)
@@ -129,8 +186,8 @@ def calculer(images, style="auto", dilatation=4, zone=None, pas=None, journal=pr
                 union[i] = cv2.dilate(union[i], k)
     infos = {"ocr": dev, "pas": pas, "images_masquees": int((union.reshape(n, -1).max(axis=1) > 0).sum()),
              "detections": types, "secondes": round(time.time() - t0, 1)}
-    journal(f"  masques : {infos['images_masquees']}/{n} images avec sous-titres "
-            f"(bulles {types['bulle']}, texte à contour {types['contour']}, OCR {dev}) en {infos['secondes']} s")
+    journal(f"  masques : {infos['images_masquees']}/{n} images avec sous-titres (bulles {types['bulle']}, "
+            f"texte à contour {types['contour']}, texte clair {types['clair']}, OCR {dev}) en {infos['secondes']} s")
     return union, infos
 
 

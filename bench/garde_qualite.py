@@ -9,6 +9,7 @@ Verdict PASS si identique (psnr >= 38) ou si toutes les mesures restent dans la 
 Usage : python garde_qualite.py <candidat.mp4> [--reference]
 """
 import json
+import os
 import sys
 from pathlib import Path
 
@@ -20,9 +21,10 @@ sys.path.insert(0, str(ICI.parent))
 from sous_titres import masques as M, plans as P, video as V  # noqa: E402
 
 SOURCE = ICI / "extrait_10s.mp4"
-REF = ICI / "reference.mp4"
-REF_MASQ = ICI / "reference.masques.npz"
-REF_MET = ICI / "reference_metriques.json"
+_JEU = os.environ.get("BANC_REF", "")  # jeu de référence : "" (Wan 2.2) ou "_21" (Wan 2.1)
+REF = ICI / f"reference{_JEU}.mp4"
+REF_MASQ = ICI / f"reference{_JEU}.masques.npz"
+REF_MET = ICI / f"reference{_JEU}_metriques.json"
 K9 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (9, 9))
 K7 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (7, 7))
 K41 = cv2.getStructuringElement(cv2.MORPH_ELLIPSE, (41, 41))

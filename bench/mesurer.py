@@ -3,6 +3,7 @@ et ajoute une ligne à bench/resultats.tsv.
 Usage : python bench/mesurer.py <nom_essai> [--reference] [options supplémentaires de clean_video.py]
 """
 import json
+import os
 import shutil
 import subprocess
 import sys
@@ -18,6 +19,8 @@ def main():
     nom = sys.argv[1]
     creer_ref = "--reference" in sys.argv
     extra = [x for x in sys.argv[2:] if x != "--reference"]
+    if "--modele" not in extra:  # le moteur suit le jeu de référence (Wan 2.1 est le défaut de l'outil depuis le 08/12)
+        extra += ["--modele", "2.1" if os.environ.get("BANC_REF") == "_21" else "2.2"]
     sortie = ICI / "sorties" / f"{nom}.mp4"
     log = ICI / "sorties" / f"{nom}.log"
     t = time.time()
@@ -29,8 +32,9 @@ def main():
         return
     rap = json.load(open(sortie.with_suffix(".rapport.json"), encoding="utf-8"))
     if creer_ref:
-        shutil.copy(sortie, ICI / "reference.mp4")
-        shutil.copy(sortie.with_suffix(".masques.npz"), ICI / "reference.masques.npz")
+        jeu = os.environ.get("BANC_REF", "")
+        shutil.copy(sortie, ICI / f"reference{jeu}.mp4")
+        shutil.copy(sortie.with_suffix(".masques.npz"), ICI / f"reference{jeu}.masques.npz")
     g = subprocess.run([str(PY), str(ICI / "garde_qualite.py"), str(sortie)] + (["--reference"] if creer_ref else []),
                        capture_output=True, text=True, cwd=OUTIL)
     lignes = [l for l in g.stdout.splitlines() if l.strip()]
