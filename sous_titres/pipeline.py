@@ -116,15 +116,15 @@ def _moteur(a, journal):
             raise SystemExit("Wan 2.2 VACE Fun n'est pas installé : lancer install.ps1 -Avec22")
         from .moteurs.vace22 import Vace22
         return Vace22(POIDS, etapes=a.etapes, sage=not a.no_sage, journal=journal)
-    if not (POIDS / "Wan2.1_14B_VACE-Q8_0.gguf").exists():
-        raise SystemExit("Wan 2.1 VACE n'est pas installé : lancer install.ps1")
+    from .moteurs.vace21 import Vace21
+    if Vace21.fichier(POIDS) is None:
+        raise SystemExit("Wan 2.1 VACE n'est pas installé : lancer install.ps1 (install.ps1 -Amd sur une carte AMD)")
     if os.environ.get("CV21_ANCIEN") == "1":  # banc : ancien moteur morceau par morceau (référence)
         from .moteurs.vace import Vace
         return Vace(POIDS, etapes=a.etapes, sage=not a.no_sage, version="2.1", journal=journal)
-    from .moteurs.vace21 import Vace21
     lora = getattr(a, "lora", None)
     if lora and not (POIDS / Vace21.LORAS[lora]["fichier"]).exists():
-        raise SystemExit(f"LoRA {lora} absente de {POIDS} : lancer install.ps1")
+        raise SystemExit(f"LoRA {lora} absente de {POIDS} : lancer install.ps1 -AvecLightx2v")
     return Vace21(POIDS, etapes=a.etapes, sage=not a.no_sage, lora=lora, journal=journal)
 
 
@@ -194,9 +194,9 @@ def _lot(videos, a, journal):
     if a.modele == "2.2":
         if seul:  # l'expert structure se lit pendant la lecture et les masques
             _precharger_structure()
-    elif seul and os.environ.get("CV21_ANCIEN") != "1" and (POIDS / "Wan2.1_14B_VACE-Q8_0.gguf").exists():
+    elif seul and os.environ.get("CV21_ANCIEN") != "1":
         from .moteurs.vace21 import Vace21
-        Vace21.precharger(POIDS)  # le modèle se lit pendant la lecture et les masques (si lecture rapide active)
+        Vace21.precharger(POIDS)  # le modèle se lit pendant la lecture et les masques (profil NVIDIA seulement)
     budget = a.lot_go * 1e9
     m = {"moteur": None}  # créé à la première vidéo qui a des sous-titres, gardé pour tout le lot
     rapports, groupe, taille = [], [], 0
@@ -227,6 +227,17 @@ def _lot(videos, a, journal):
     return rapports
 
 
+def _max_jetons(a):
+    """Plafond de taille d'un morceau : option --max-jetons, sinon selon la carte (13 000 sur 24 Go, 7 000 en
+    dessous ; Wan 2.2 : 13 000, ses réglages ne sont validés que sur 24 Go)."""
+    if getattr(a, "max_jetons", None):
+        return a.max_jetons
+    if a.modele == "2.2":
+        return bandes.MAX_JETONS
+    from . import materiel
+    return materiel.max_jetons()
+
+
 def _vider_carte():
     gc.collect()
     try:
@@ -246,7 +257,7 @@ def _preparer(entree, sortie, a, journal, m, garder, debut=None):
     info, images, plans, masques = _lire_et_masquer(entree, sortie, a, journal, ch, rapport)
     if not masques.any():
         journal("  aucun sous-titre détecté : copie de la vidéo sans modification")
-    morceaux = bandes.decouper(masques, plans, max_f=81, recouv=a.recouv, marge=a.marge)
+    morceaux = bandes.decouper(masques, plans, max_f=81, recouv=a.recouv, marge=a.marge, max_jetons=_max_jetons(a))
     tr = {"entree": entree, "sortie": sortie, "info": info, "n": len(images), "rapport": rapport, "ch": ch,
           "morceaux": morceaux, "etats": None, "lots": None, "octets": 0, "seul": garder}
     if morceaux:

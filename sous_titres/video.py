@@ -52,13 +52,17 @@ def lire(chemin, info):
 
 
 def ecrire(images, chemin, info, source_audio=None, qualite=17):
-    """Encode [N, H, W, 3] BGR en H.264 (NVENC si dispo, sinon x264) et recopie l'audio sans réencodage."""
+    """Encode [N, H, W, 3] BGR en H.264 (NVENC sur carte NVIDIA, AMF sur carte AMD, sinon x264) et recopie l'audio
+    sans réencodage. Un encodeur absent échoue dès son ouverture et l'on passe au suivant."""
     n, h, w, _ = images.shape
     fps = f"{info['fps']:.6f}"
     base = ["ffmpeg", "-v", "error", "-y", "-f", "rawvideo", "-pix_fmt", "bgr24", "-s", f"{w}x{h}", "-r", fps, "-i", "-"]
     if source_audio and info.get("audio"):
         base += ["-i", str(source_audio), "-map", "0:v", "-map", "1:a", "-c:a", "copy"]
-    for codec in (["-c:v", "h264_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", str(qualite), "-b:v", "0"],
+    q = str(qualite)
+    for codec in (["-c:v", "h264_nvenc", "-preset", "p6", "-tune", "hq", "-rc", "vbr", "-cq", q, "-b:v", "0"],
+                  ["-c:v", "h264_amf", "-usage", "transcoding", "-quality", "quality", "-rc", "cqp",
+                   "-qp_i", q, "-qp_p", q, "-qp_b", q],
                   ["-c:v", "libx264", "-preset", "medium", "-crf", str(max(qualite - 2, 12))]):
         cmd = base + codec + ["-pix_fmt", "yuv420p", "-movflags", "+faststart", str(chemin)]
         p = subprocess.Popen(cmd, stdin=subprocess.PIPE, stderr=subprocess.PIPE)

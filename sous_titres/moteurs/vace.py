@@ -34,6 +34,27 @@ def _sage_sdpa():
     return orig, sdpa
 
 
+def _sdpa_blocs(budget=512 << 20):
+    """Attention calculée par blocs de requêtes (profil AMD).
+
+    Sans noyau d'attention fusionné (cartes AMD RDNA2 sous Windows : pas de flash/mem-efficient attention), PyTorch
+    matérialise la matrice d'attention entière, têtes x jetons x jetons (plusieurs Go pour un morceau) : la carte
+    déborde. Ici les requêtes passent par blocs, chaque bloc voyant toutes les clés : le résultat est le même
+    (softmax ligne par ligne) et la mémoire transitoire reste sous `budget` octets."""
+    orig = torch.nn.functional.scaled_dot_product_attention
+
+    def sdpa(query, key, value, attn_mask=None, dropout_p=0.0, is_causal=False, scale=None, enable_gqa=False, **kw):
+        L, S = query.shape[-2], key.shape[-2]
+        n = max(1, query.numel() // max(1, L * query.shape[-1]))  # lots x têtes
+        bloc = max(64, budget // max(1, n * S * 8))  # scores fp32 + probabilités fp32
+        if attn_mask is not None or is_causal or dropout_p or L <= bloc:
+            return orig(query, key, value, attn_mask=attn_mask, dropout_p=dropout_p, is_causal=is_causal,
+                        scale=scale, enable_gqa=enable_gqa, **kw)
+        return torch.cat([orig(query[..., i:i + bloc, :], key, value, scale=scale, enable_gqa=enable_gqa, **kw)
+                          for i in range(0, L, bloc)], dim=-2)
+    return orig, sdpa
+
+
 class Vace:
     nom = "vace"
     max_f = 81

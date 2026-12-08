@@ -1,20 +1,7 @@
+# Carte NVIDIA (CUDA 12.8). Pour une carte AMD Radeon : install.ps1 -Amd (PyTorch ROCm d'AMD + requirements-commun.txt).
 --extra-index-url https://download.pytorch.org/whl/cu128
 torch==2.8.0
 torchvision==0.23.0
-diffusers==0.43.0
-transformers>=4.51
-accelerate
-peft
-gguf
-sentencepiece
-ftfy
-einops
-scipy
-opencv-python
-rapidocr
-onnxruntime
-huggingface_hub
-safetensors
-pillow
+-r requirements-commun.txt
 triton-windows<3.5
 sageattention==1.0.6

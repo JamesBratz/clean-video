@@ -1,6 +1,8 @@
-"""clean-video : supprime les sous-titres incrustés d'une vidéo, en local (RTX 3090), sans ComfyUI.
+"""clean-video : supprime les sous-titres incrustés d'une vidéo, en local, sans ComfyUI.
+Cartes : NVIDIA 24 Go (validé sur RTX 3090) ou AMD Radeon sous Windows avec PyTorch ROCm (profil AMD, ex. RX 6900 XT
+16 Go, à valider au premier essai) ; le profil est détecté, ou forcé par --profil.
 
-Moteur par défaut : Wan 2.1 VACE 14B (GGUF Q8_0, LoRA CausVid, 6 étapes). Wan 2.1 VACE est sous Apache-2.0,
+Moteur par défaut : Wan 2.1 VACE 14B (GGUF Q8_0 sur 24 Go, Q4_K_M sur 16 Go, LoRA CausVid, 6 étapes). Wan 2.1 VACE est sous Apache-2.0,
 mais la LoRA CausVid est sous CC BY-NC 4.0 (usage non commercial).
 Autre moteur : --modele 2.2 (Wan 2.2 VACE Fun A14B, deux experts Q8_0, un à la fois sur la carte).
 Détection : OCR sur la carte + bulle blanche entière ; recollage uniquement dans le masque ; audio d'origine copié.
@@ -52,7 +54,15 @@ def main():
     p.add_argument("--mask-only", action="store_true", help="ne calcule que le masque (aperçu rouge + .masques.npz)")
     p.add_argument("--use-mask", help="réutilise un masque .masques.npz")
     p.add_argument("--no-sage", action="store_true", help="désactive SageAttention")
+    p.add_argument("--profil", choices=["auto", "nvidia", "amd"], default="auto",
+                   help="réglages de la carte : auto (détection), nvidia (24 Go, validé) ou amd (Radeon sous Windows "
+                        "avec PyTorch ROCm : attention par blocs, sans compilation ni SageAttention)")
+    p.add_argument("--max-jetons", type=int, default=None,
+                   help="taille maximale d'un morceau (images latentes x patchs de 16x16 px) ; défaut : 13000 sur une "
+                        "carte de 24 Go, 7000 en dessous. À baisser si la mémoire de la carte déborde")
     a = p.parse_args()
+    if a.profil != "auto":
+        os.environ["CV_PROFIL"] = a.profil
     from sous_titres.pipeline import executer
     quoi = a.entree[0] if len(a.entree) == 1 else f"{len(a.entree)} entrées"
     print(f"clean_video : {quoi} ({'masque seul' if a.mask_only else 'Wan ' + a.modele})", flush=True)

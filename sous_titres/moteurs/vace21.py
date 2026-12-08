@@ -1,4 +1,6 @@
-"""Wan 2.1 VACE 14B, GGUF Q8_0, LoRA CausVid v1.5 (force 0,3), 6 étapes UniPC (flow shift 5), CFG 1.
+"""Wan 2.1 VACE 14B en GGUF (Q8_0 sur une carte de 24 Go, Q4_K_M sur 16 Go), LoRA CausVid v1.5 (force 0,3),
+6 étapes UniPC (flow shift 5), CFG 1. Les réglages dépendent du profil de la carte (NVIDIA ou AMD, voir
+materiel.py) ; le profil NVIDIA reprend exactement les réglages validés sur le banc.
 Licences : Wan 2.1 VACE Apache-2.0, LoRA CausVid CC BY-NC 4.0 (non commercial, voir `licence`).
 C'est le moteur de l'essai « H » (08_H_outil_vace21), préféré par l'utilisateur : la 2.2 invente des lettres
 fantômes et aplatit certains tissus sur la vidéo 08.
@@ -10,8 +12,9 @@ Même organisation que vace22, pour partager le mode lot du pipeline :
 Chaque morceau a son propre générateur (graine 42) : le résultat ne dépend pas des autres morceaux ni des autres
 vidéos du lot (comme l'ancien moteur morceau par morceau).
 
-Réglages de vitesse : attributs de classe ci-dessous. Pour le banc, la variable d'environnement CV21 peut les
-remplacer, par exemple CV21="dt=bf16,vae=fp32,compile=0,rapide=0,tuiles=toujours".
+Réglages de vitesse : profil de la carte (materiel.reglages_wan21). Pour le banc, la variable d'environnement CV21
+peut les remplacer, par exemple CV21="dt=bf16,vae=fp32,compile=0,rapide=0,tuiles=toujours" ; autres clés :
+acc16, sage, blocs (0/1), rapide (1 = tampon, memmap, 0), quant (ex. Q4_K_M), lora.
 """
 import gc
 import os
@@ -21,7 +24,7 @@ from pathlib import Path
 import numpy as np
 import torch
 
-from .vace import NEG, PROMPT, _sage_sdpa
+from .vace import NEG, PROMPT, _sage_sdpa, _sdpa_blocs
 
 _DT = {"fp16": torch.float16, "bf16": torch.bfloat16, "fp32": torch.float32}
 
@@ -29,7 +32,7 @@ _DT = {"fp16": torch.float16, "bf16": torch.bfloat16, "fp32": torch.float32}
 class Vace21:
     nom = "vace2.1"
     max_f = 81
-    FICHIER = "Wan2.1_14B_VACE-Q8_0.gguf"
+    PREFIXE = "Wan2.1_14B_VACE-"  # + quantification + ".gguf" (QuantStack/Wan2.1_14B_VACE-GGUF)
     # LoRA de vitesse (licences vérifiées sur Hugging Face le 08/12/2026). Wan 2.1 VACE lui-même est sous Apache-2.0.
     #  - causvid : extraite par Kijai de CausVid / lightx2v Wan2.1-T2V-14B-CausVid -> CC BY-NC 4.0, NON commercial.
     #    Réglage de l'essai « H » : force 0,3, 6 étapes UniPC (flow shift 5).
@@ -43,16 +46,12 @@ class Vace21:
                      "etapes": 4, "planif": "distill", "licence": "Apache-2.0"},
     }
     LORA = "causvid"
-    # Réglages validés sur le banc le 08/12/2026 (extrait de 10 s, garde-fou qualité réussi à chaque étape,
+    # Profil NVIDIA, validé sur le banc le 08/12/2026 (extrait de 10 s, garde-fou qualité réussi à chaque étape,
     # 40,5 dB d'écart dans les zones effacées face à l'ancien moteur = visuellement identique) :
     #   ancien moteur (bf16, VAE fp32, tuiles toujours) 339 s -> VAE bf16 + tuiles auto 264 s -> lecture rapide 250 s
     #   -> calcul fp16 208 s -> compilation des blocs 172,5 s (cache chaud ; ~200 s à la toute première exécution).
     # Pour revenir aux valeurs de l'ancien moteur : CV21="dt=bf16,vae=fp32,tuiles=toujours,compile=0,rapide=0".
-    DT = torch.float16       # calcul du modèle en fp16 avec accumulation fp16
-    VAE_DT = torch.bfloat16  # préparation et décodage
-    TUILES = "auto"          # tuiles du VAE seulement pour les grandes zones ("toujours" = ancien moteur)
-    COMPILE = True           # compilation des blocs répétés (cache disque de torch inductor)
-    RAPIDE = True            # lecture GGUF séquentielle + mémoire verrouillée, préchargée pendant les masques
+    # Profil AMD (non testé sur ce PC) : voir materiel.py.
 
     def __init__(self, poids, etapes=None, sage=True, lora=None, journal=print):
         from diffusers import AutoencoderKLWan, UniPCMultistepScheduler, WanVACEPipeline
@@ -78,22 +77,29 @@ class Vace21:
         cfg["patch_size"] = tuple(cfg["patch_size"])
         object.__setattr__(self.outils, "transformer", SimpleNamespace(config=SimpleNamespace(**cfg), dtype=self.DT))
         self.n_vace = len(cfg["vace_layers"])
-        self._sdpa = None
-        if sage:
+        self._sdpa, attention = None, "PyTorch"
+        if sage and self.SAGE:
             try:
-                self._sdpa = _sage_sdpa()
+                self._sdpa, attention = _sage_sdpa(), "SageAttention"
             except Exception:
                 pass
+        if self._sdpa is None and self.BLOCS:  # pas de noyau fusionné (AMD RDNA2) : attention par blocs de requêtes
+            self._sdpa, attention = _sdpa_blocs(), "PyTorch par blocs"
         self.tr = None
+        fic = self.fichier(self.poids)
+        quant = fic.stem.split("-")[-1] if fic else "?"
         dt = {v: k for k, v in _DT.items()}
-        journal(f"  Wan 2.1 VACE 14B prêt (GGUF Q8_0, LoRA {self.LORA} {self.lora['force']}, {self.etapes} étapes, CFG 1, "
-                f"calcul {dt[self.DT]}, VAE {dt[self.VAE_DT]}, attention {'SageAttention' if self._sdpa else 'PyTorch'})")
+        journal(f"  Wan 2.1 VACE 14B prêt (profil {self.PROFIL}, GGUF {quant}, LoRA {self.LORA} {self.lora['force']}, "
+                f"{self.etapes} étapes, CFG 1, calcul {dt[self.DT]}, VAE {dt[self.VAE_DT]}, attention {attention}, "
+                f"compilation {'oui' if self.COMPILE else 'non'})")
 
     @classmethod
     def reglages(cls):
-        """Réglages effectifs : attributs de classe, remplacés par la variable d'environnement CV21 (banc)."""
-        r = {"DT": cls.DT, "VAE_DT": cls.VAE_DT, "TUILES": cls.TUILES, "COMPILE": cls.COMPILE, "RAPIDE": cls.RAPIDE,
-             "LORA": cls.LORA}
+        """Réglages effectifs : profil de la carte (materiel.py), remplacés par la variable d'environnement CV21."""
+        from .. import materiel
+        r = dict(materiel.reglages_wan21())
+        r["DT"], r["VAE_DT"] = _DT[r["DT"]], _DT[r["VAE_DT"]]
+        r["LORA"], r["QUANT"] = cls.LORA, materiel.quantifications()
         for item in filter(None, os.environ.get("CV21", "").split(",")):
             k, v = item.split("=")
             if k == "dt":
@@ -104,18 +110,23 @@ class Vace21:
                 r["TUILES"] = v
             elif k == "compile":
                 r["COMPILE"] = v == "1"
-            elif k == "rapide":
-                r["RAPIDE"] = v == "1"
+            elif k == "rapide":  # 1 = tampon verrouillé, memmap = fichier mappé sans copie, 0 = lecture de diffusers
+                r["RAPIDE"] = {"1": "tampon", "0": False}.get(v, v)
+            elif k in ("acc16", "sage", "blocs"):
+                r[k.upper()] = v == "1"
+            elif k == "quant":
+                r["QUANT"] = [v]
             elif k == "lora":
                 r["LORA"] = v
         return r
 
     @classmethod
     def precharger(cls, poids):
-        """Lecture du modèle en arrière-plan (pendant la lecture et les masques), si la lecture rapide est active."""
-        if cls.reglages()["RAPIDE"]:
+        """Lecture du modèle en arrière-plan (pendant la lecture et les masques), si le tampon verrouillé est actif."""
+        fic = cls.fichier(poids)
+        if fic and cls.reglages()["RAPIDE"] == "tampon":
             from ..gguf_rapide import precharger
-            precharger(cls.fichier(poids))
+            precharger(fic)
 
     def _options(self):
         for k, v in self.reglages().items():
@@ -131,7 +142,12 @@ class Vace21:
         from diffusers import UniPCMultistepScheduler, WanVACEPipeline
         from transformers import AutoTokenizer, UMT5EncoderModel
         tok = AutoTokenizer.from_pretrained(str(self.base_dir / "tokenizer"))
-        te = UMT5EncoderModel.from_pretrained(str(self.base_dir / "text_encoder"), torch_dtype=torch.bfloat16).to("cuda")
+        try:  # chargé directement sur la carte, morceau par morceau : peu de RAM (11 Go de poids)
+            te = UMT5EncoderModel.from_pretrained(str(self.base_dir / "text_encoder"), torch_dtype=torch.bfloat16,
+                                                  device_map="cuda")
+        except Exception:
+            te = UMT5EncoderModel.from_pretrained(str(self.base_dir / "text_encoder"),
+                                                  torch_dtype=torch.bfloat16).to("cuda")
         p = WanVACEPipeline(tokenizer=tok, text_encoder=te, transformer=None, vae=self.vae,
                             scheduler=UniPCMultistepScheduler.from_pretrained(str(self.base_dir / "scheduler")))
         with torch.inference_mode():
@@ -143,7 +159,12 @@ class Vace21:
 
     @classmethod
     def fichier(cls, poids):
-        return Path(poids) / cls.FICHIER
+        """Fichier GGUF du modèle : la première quantification présente dans l'ordre du profil (None si aucune)."""
+        for q in cls.reglages()["QUANT"]:
+            f = Path(poids) / f"{cls.PREFIXE}{q}.gguf"
+            if f.exists():
+                return f
+        return None
 
     # --- modèle ---
     def _charger(self):
@@ -151,12 +172,14 @@ class Vace21:
         t0 = time.time()
         args = dict(config=str(self.base_dir), subfolder="transformer",
                     quantization_config=GGUFQuantizationConfig(compute_dtype=self.DT), torch_dtype=self.DT)
-        if self.RAPIDE:
+        fic = str(self.fichier(self.poids))
+        if self.RAPIDE in (True, "tampon", "memmap"):
             from ..gguf_rapide import lecture_rapide
-            with lecture_rapide():  # lecture séquentielle sans recopie, tampon verrouillé (poids identiques)
-                tr = WanVACETransformer3DModel.from_single_file(str(self.fichier(self.poids)), **args)
+            # tampon : lecture séquentielle dans un tampon verrouillé ; memmap : vues sur le fichier mappé, peu de RAM
+            with lecture_rapide(tampon=self.RAPIDE != "memmap"):  # dans les deux cas, poids identiques, sans recopie
+                tr = WanVACETransformer3DModel.from_single_file(fic, **args)
         else:
-            tr = WanVACETransformer3DModel.from_single_file(str(self.fichier(self.poids)), **args)
+            tr = WanVACETransformer3DModel.from_single_file(fic, **args)
         t1 = time.time()
         tmp = WanVACEPipeline(tokenizer=None, text_encoder=None, transformer=tr, vae=self.vae, scheduler=self.sch)
         tmp.load_lora_weights(str(self.poids / self.lora["fichier"]), adapter_name="rapide")
@@ -219,8 +242,13 @@ class Vace21:
         t1 = time.time()
         if self._sdpa:
             torch.nn.functional.scaled_dot_product_attention = self._sdpa[1]
-        acc16 = torch.backends.cuda.matmul.allow_fp16_accumulation
-        torch.backends.cuda.matmul.allow_fp16_accumulation = self.DT == torch.float16
+        acc16 = None
+        if self.ACC16:  # accumulation fp16 des produits matriciels (GeForce) ; laissée telle quelle sur AMD
+            try:
+                acc16 = torch.backends.cuda.matmul.allow_fp16_accumulation
+                torch.backends.cuda.matmul.allow_fp16_accumulation = self.DT == torch.float16
+            except Exception:
+                acc16 = None
         try:
             if self.lora["planif"] == "distill":  # pas officiels de la distillation (comme LightX2V), Euler
                 s = torch.tensor([1 - k / self.etapes for k in range(self.etapes)], dtype=torch.float64)
@@ -245,7 +273,8 @@ class Vace21:
                 torch.cuda.empty_cache()
                 e["t"] += time.time() - t2
         finally:
-            torch.backends.cuda.matmul.allow_fp16_accumulation = acc16
+            if acc16 is not None:
+                torch.backends.cuda.matmul.allow_fp16_accumulation = acc16
             if self._sdpa:
                 torch.nn.functional.scaled_dot_product_attention = self._sdpa[0]
         self.journal(f"    modèle : {len(etats)} morceaux en {time.time() - t1:.0f} s")

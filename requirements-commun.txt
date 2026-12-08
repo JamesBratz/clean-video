@@ -1,0 +1,17 @@
+# Dépendances communes aux cartes NVIDIA et AMD (PyTorch s'installe à part : requirements.txt pour NVIDIA,
+# index ROCm d'AMD pour les cartes Radeon, voir install.ps1 -Amd).
+diffusers==0.43.0
+transformers>=4.51
+accelerate
+peft
+gguf
+sentencepiece
+ftfy
+einops
+scipy
+opencv-python
+rapidocr
+onnxruntime
+huggingface_hub
+safetensors
+pillow

@@ -1,7 +1,8 @@
 # clean-video — suppression locale des sous-titres incrustés
 
 Efface les sous-titres incrustés (bulles blanches type TikTok/Reels, ou texte clair à contour) d'une vidéo,
-entièrement en local sur une carte NVIDIA de 24 Go (testé sur RTX 3090), sans ComfyUI ni service en ligne.
+entièrement en local, sans ComfyUI ni service en ligne. Cartes : NVIDIA 24 Go (validé sur RTX 3090) ou AMD Radeon
+sous Windows 11 (profil AMD, prévu pour une RX 6900 XT 16 Go, à valider au premier essai : voir « Carte AMD »).
 
 ## Utilisation
 
@@ -31,9 +32,15 @@ Plusieurs vidéos (mode lot) : les donner en une seule commande, ou donner un do
 | `--style bulle` / `texte` / `auto` | type de sous-titres : bulles blanches, texte sans bulle (à contour ou blanc fin), ou tout (défaut `auto`) |
 | `--zone 55-95` | ne garde que les sous-titres dont le centre est dans cette bande verticale (en %) |
 | `--dilate 4` | marge autour des sous-titres, en px |
-| `--lora lightx2v` | LoRA de vitesse Apache-2.0 au lieu de CausVid (non commerciale) pour Wan 2.1 : ~25 % plus rapide, mais un peu plus de scintillement et de petits détails inventés (voir « Licences ») |
+| `--lora lightx2v` | LoRA de vitesse Apache-2.0 au lieu de CausVid (non commerciale) pour Wan 2.1 : ~25 % plus rapide, mais un peu plus de scintillement et de petits détails inventés (voir « Licences ») ; installée avec `install.ps1 -AvecLightx2v` |
 | `--modele 2.2` | Wan 2.2 VACE Fun A14B au lieu de Wan 2.1 (installé avec `install.ps1 -Avec22`) : plus rapide, licence Apache-2.0 complète, mais peut inventer des lettres fantômes et aplatir des tissus |
 | `--grain 0.5` | réinjecte du grain dans la zone effacée (0 par défaut) |
+| `--profil amd` / `nvidia` | force les réglages d'une marque de carte (défaut : détection) |
+| `--max-jetons 5000` | taille maximale d'un morceau (défaut 13 000 sur 24 Go, 7 000 en dessous) ; à baisser si la mémoire de la carte déborde |
+
+Contrôle d'une sortie, sans autre outil : `.venv\Scripts\python.exe controle.py video_sans-sous-titres.mp4`. Il
+affiche le texte encore lisible dans les zones effacées et écrit `video_sans-sous-titres.controle.jpg`, une planche
+avant / après des instants où les zones effacées sont les plus grandes.
 
 ## Fonctionnement
 
@@ -187,14 +194,57 @@ chaque étape (PSNR dans la zone effacée ≥ 40 dB face à l'ancien moteur : id
   et un point blanc inventés sur le soutien-gorge.
 - RapidOCR / PP-OCR : Apache-2.0.
 
+## Carte AMD (Radeon, Windows 11)
+
+AMD publie PyTorch pour ses cartes sous Windows (ROCm, index `https://stable.repo.amd.com/rocm/whl-next/`) ; la
+RX 6900 XT (gfx1030) y figure comme « compilée, testée, prête » dans
+[TheRock](https://github.com/ROCm/TheRock/blob/main/SUPPORTED_GPUS.md). Le profil AMD de l'outil a été écrit le
+08/12/2026 sans carte AMD pour l'essayer : **il est à valider au premier essai**. Il change ceci (voir
+`sous_titres/materiel.py`) :
+
+- pas de Triton sous Windows pour AMD : ni compilation des blocs, ni SageAttention ;
+- pas de noyau d'attention fusionné sur les RX 6000 : l'attention est calculée par blocs de requêtes
+  (`vace._sdpa_blocs`), sinon PyTorch matérialiserait une matrice de plusieurs Go par couche ;
+- modèle Wan 2.1 VACE 14B en **Q4_K_M** (11,6 Go) sur une carte de moins de 22 Go, morceaux plafonnés à 7 000 jetons ;
+- fichier GGUF lu sans copie (fichier mappé) et encodeur de texte chargé directement sur la carte : peu de RAM ;
+- VAE en fp32 découpé en tuiles ; vidéo encodée par AMD AMF (`h264_amf`), sinon x264.
+
+**Installation de zéro sur le PC AMD** (tout se télécharge) :
+
+1. Windows 11 : pilote AMD Adrenalin à jour ; fichier d'échange géré par Windows (au moins 32 Go libres sur le
+   disque) ; environ 40 Go d'espace pour l'outil.
+2. Outils, chacun dans PowerShell : `winget install Git.Git`, `winget install GitHub.cli`,
+   `winget install Python.Python.3.12`, `winget install astral-sh.uv`, `winget install Gyan.FFmpeg`. Claude Code :
+   `irm https://claude.ai/install.ps1 | iex` (ou l'application Claude), puis connexion au compte.
+3. Télécharger l'outil (dépôt GitHub privé) : `gh auth login`, puis
+   `gh repo clone <compte>/clean-video D:\AI-models\clean-video`.
+4. Installer : `powershell -ExecutionPolicy Bypass -File D:\AI-models\clean-video\install.ps1 -Amd -Skill`. PyTorch
+   ROCm pour la carte (`-Gfx gfx1030` par défaut ; gfx1100 pour une RX 7900, gfx1201 pour une RX 9070), les
+   bibliothèques, environ 24 Go de modèles (Wan 2.1 VACE Q4_K_M, encodeur de texte, VAE, LoRA CausVid), et le
+   skill Claude Code `effacer-sous-titres` (option `-Skill`, chemin de l'outil inscrit dedans).
+5. Premier essai, autres logiciels fermés : `--mask-only` sur une pub, puis un extrait de 10 s. La première fois,
+   l'encodeur de texte tourne une seule fois (son résultat est gardé dans `weights\cache_prompt_*.pt` ; on peut
+   ensuite supprimer `weights\wan-vace-14b\text_encoder`, 11 Go) et ROCm prépare ses noyaux : c'est plus long.
+6. À vérifier pendant cet essai : la ligne « Wan 2.1 VACE 14B prêt (profil amd, GGUF Q4_K_M, ... attention PyTorch
+   par blocs) », la mémoire de la carte (Gestionnaire des tâches, onglet Performances), puis le résultat avec
+   `controle.py`. Si la mémoire de la carte déborde : `--max-jetons 5000`, puis 4000.
+7. Noter dans le skill (`%USERPROFILE%\.claude\skills\effacer-sous-titres\SKILL.md`) la durée mesurée par
+   tranche de 10 s de vidéo.
+
 ## Installation
 
 ```powershell
-powershell -ExecutionPolicy Bypass -File install.ps1
+powershell -ExecutionPolicy Bypass -File install.ps1          # carte NVIDIA 24 Go
+powershell -ExecutionPolicy Bypass -File install.ps1 -Amd     # carte AMD Radeon (voir « Carte AMD »)
 ```
 
-Environ 31 Go de poids (encodeur de texte 11 Go, Wan 2.1 VACE 18,7 Go, VAE, LoRA), 70 Go avec `-Avec22`
-(deux experts Wan 2.2 de 18,7 Go). Le texte du prompt est
+Option `-Skill` : installe aussi le skill Claude Code `effacer-sous-titres` à partir de `skill\SKILL.md` (le
+skill existant est gardé en `SKILL.md.ancien`). Option `-Quant` : autre quantification GGUF de Wan 2.1 VACE.
+
+Environ 31 Go de poids (encodeur de texte 11 Go, Wan 2.1 VACE 18,7 Go, VAE, LoRA CausVid). Options :
+`-AvecLightx2v` (LoRA Apache-2.0, 0,6 Go, pour `--lora lightx2v`) et `-Avec22` (deux experts Wan 2.2 de 18,7 Go,
+pour `--modele 2.2`). Le 08/12/2026, seuls les poids du moteur par défaut ont été gardés sur ce PC : les deux
+options Apache-2.0 demandent de relancer `install.ps1` avec leur option avant usage. Le texte du prompt est
 encodé une fois puis mis en cache (`weights\cache_prompt_*.pt`) : l'encodeur n'est rechargé que si le prompt change.
 Mémoire : pic mesuré ~23 Go de RAM (le fichier d'un expert, 18,7 Go, est lu en mémoire verrouillée), 24 Go de VRAM.
 Laisser Windows gérer le fichier d'échange : la mémoire engagée du processus monte jusqu'à ~45 Go.
