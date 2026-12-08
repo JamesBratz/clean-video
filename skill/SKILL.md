@@ -1,6 +1,6 @@
 ---
 name: "effacer-sous-titres"
-description: "Effacer les sous-titres incrustés (bulles blanches TikTok/Reels ou texte clair à contour) d'une ou plusieurs vidéos, en local, avec l'outil clean-video (Wan 2.1 VACE 14B + LoRA CausVid, carte NVIDIA ou AMD). À utiliser dès qu'on demande d'enlever, supprimer, effacer ou nettoyer les sous-titres, captions, textes incrustés ou bulles d'une vidéo, ou de préparer une version « sans sous-titres » d'une pub (la sienne ou celle d'un concurrent pour la retravailler), même sans nommer l'outil. Pas pour les logos ou filigranes fixes d'une autre nature."
+description: "Effacer les sous-titres incrustés (bulles blanches TikTok/Reels ou texte clair à contour) d'une ou plusieurs vidéos, en local, avec l'outil clean-video (Wan 2.1 VACE 14B + LoRA CausVid, carte NVIDIA ou AMD). À utiliser dès qu'on demande d'enlever, supprimer, effacer ou nettoyer les sous-titres, captions, textes incrustés ou bulles d'une vidéo, ou de préparer une version « sans sous-titres » d'une vidéo, même sans nommer l'outil. Pas pour les logos ou filigranes fixes d'une autre nature."
 ---
 
 # Effacer les sous-titres d'une vidéo (clean-video)
